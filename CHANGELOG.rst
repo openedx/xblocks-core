@@ -14,6 +14,15 @@ Change Log
 Unreleased
 **********
 
+0.16.3 - 2026-12-04
+**********************************************
+
+Fixed
+=====
+* Restore the built JS and CSS for the video, problem and discussion blocks,
+  which were missing from the 0.16.2 package. There are no code changes since
+  0.16.2.
+
 0.16.2 - 2026-11-23
 **********************************************
 
