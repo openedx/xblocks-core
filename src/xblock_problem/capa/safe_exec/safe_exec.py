@@ -2,7 +2,7 @@
 
 import hashlib
 
-from codejail.safe_exec import SafeExecException, json_safe
+from codejail.safe_exec import json_safe
 from django.core.exceptions import ImproperlyConfigured
 from edx_django_utils.monitoring import function_trace
 
@@ -126,8 +126,7 @@ def safe_exec(
     created in the sandbox.
 
     `cache` is an object with .get(key) and .set(key, value) methods.  It will be used
-    to cache the execution, taking into account the code, the values of the globals,
-    and the random seed.
+    to cache successful executions, keyed on everything sent to the sandbox.
 
     `limit_overrides_context` is an optional context name used to select
     resource-limit overrides configured with the setting
@@ -155,25 +154,21 @@ def safe_exec(
             "see https://github.com/openedx/openedx-platform/issues/36639"
         )
 
+    # Create the complete code we'll run.
+    full_code = CODE_PROLOG % random_seed + LAZY_IMPORTS + code
+
     # Check the cache for a previous result.
     if cache:
-        safe_globals = json_safe(globals_dict)
-        md5er = hashlib.md5()
-        md5er.update(repr(code).encode("utf-8"))
-        update_hash(md5er, safe_globals)
-        key = f"safe_exec.{random_seed!r}.{md5er.hexdigest()}"
+        files = [(name, hashlib.sha256(data).hexdigest()) for name, data in extra_files or []]
+        hasher = hashlib.sha256()
+        update_hash(hasher, [full_code, json_safe(globals_dict), python_path, limit_overrides_context, files])
+        key = f"safe_exec.v2.{random_seed!r}.{hasher.hexdigest()}"
         cached = cache.get(key)
         if cached is not None:
-            # We have a cached result.  The result is a pair: the exception
-            # message, if any, else None; and the resulting globals dictionary.
-            emsg, cleaned_results = cached
+            # We have a cached result: a pair of None (errors aren't cached) and the resulting globals.
+            _, cleaned_results = cached
             globals_dict.update(cleaned_results)
-            if emsg:
-                raise SafeExecException(emsg)
             return
-
-    # Create the complete code we'll run.
-    code_prolog = CODE_PROLOG % random_seed
 
     if not get_codejail_rest_service_host():
         raise ImproperlyConfigured(
@@ -182,7 +177,7 @@ def safe_exec(
         )
 
     data = {
-        "code": code_prolog + LAZY_IMPORTS + code,
+        "code": full_code,
         "globals_dict": globals_dict,
         "python_path": python_path,
         "limit_overrides_context": limit_overrides_context,
@@ -200,7 +195,7 @@ def safe_exec(
 
     # Put the result back in the cache.  This is complicated by the fact that
     # the globals dict might not be entirely serializable.
-    if cache:
+    if cache and not emsg:
         cleaned_results = json_safe(globals_dict)
         cache.set(key, (emsg, cleaned_results))
 
