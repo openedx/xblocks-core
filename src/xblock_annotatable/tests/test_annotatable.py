@@ -1,7 +1,9 @@
 """Tests for the AnnotatableBlock."""
 
 import json
+import re
 import unittest
+from importlib import resources
 from unittest.mock import MagicMock, Mock, patch
 
 from lxml import etree
@@ -161,6 +163,73 @@ class AnnotatableBlockTestCase(unittest.TestCase):
         self.assertEqual(self.annotatable.display_name, "New Display Name")
         self.assertEqual(self.annotatable.data, self.sample_xml)
 
+    def test_submit_studio_edits_with_empty_editor(self):
+        """
+        Saving a cleared editor keeps the previous OLX, as the built-in block did, instead
+        of storing ``data = ""``.
+        """
+        self.annotatable.data = self.sample_xml
+        for empty in ("", None):
+            mock_request = MagicMock()
+            mock_request.method = "POST"
+            mock_request.body = json.dumps({"display_name": "Renamed", "data": empty}).encode("utf-8")
+
+            response = self.annotatable.submit_studio_edits(mock_request)
+
+            self.assertEqual(json.loads(response.body.decode("utf-8"))["result"], "success")  # pylint: disable=no-member
+            self.assertEqual(self.annotatable.display_name, "Renamed")
+            self.assertEqual(self.annotatable.data, self.sample_xml)
+
+    def _block_with_data(self, data):
+        runtime = TestRuntime()
+        scope_ids = ScopeIds("user_id", "block_type", "block_id", "context_key")
+        return AnnotatableBlock(runtime, DictFieldData({"data": data}), scope_ids)
+
+    def test_get_html_with_empty_data(self):
+        """
+        A block with empty ``data`` (stored by earlier releases, which parsed a bare
+        ``<annotatable/>`` to ``""``) renders as empty content instead of raising XMLSyntaxError.
+        """
+        for data in ("", "   \n"):
+            block = self._block_with_data(data)
+            context = block.get_html()
+            assert context["instructions_html"] is None
+            assert context["content_html"] == "<div/>"
+
+    def test_bare_element_from_xml_renders(self):
+        """
+        A bare ``<annotatable/>`` (the content-library "create new component" flow, or an
+        empty element in imported OLX) must render as empty content.
+        """
+        definition, _children = AnnotatableBlock.definition_from_xml(etree.fromstring("<annotatable/>"), None)
+        block = self._block_with_data(definition["data"])
+        assert block.get_html()["content_html"] == "<div/>"
+
+    def test_bare_element_round_trips_on_export(self):
+        """
+        A bare ``<annotatable/>`` is kept as its OLX, like the built-in block (``RawMixin``),
+        so export writes it back instead of dropping the block (``definition_to_xml`` returns
+        None for empty ``data``).
+        """
+        definition, _children = AnnotatableBlock.definition_from_xml(etree.fromstring("<annotatable/>"), None)
+        assert definition["data"].strip() == "<annotatable/>"
+        block = self._block_with_data(definition["data"])
+        exported = block.definition_to_xml(None)
+        assert exported is not None
+        assert exported.tag == "annotatable"
+        assert len(exported) == 0
+
+    def test_empty_data_exports_bare_element(self):
+        """
+        A block whose ``data`` an earlier release stored as ``""`` exports as a bare
+        ``<annotatable/>`` instead of None, so the exported course still imports.
+        """
+        for data in ("", "  \n"):
+            exported = self._block_with_data(data).definition_to_xml(None)
+            assert exported is not None
+            assert exported.tag == "annotatable"
+            assert len(exported) == 0
+
 
 class AnnotatableBlockI18nJsCatalogTest(unittest.TestCase):
     """Tests for loading the block's namespaced JavaScript translation catalog."""
@@ -197,3 +266,76 @@ class AnnotatableBlockI18nJsCatalogTest(unittest.TestCase):
         assert js[0].kind == "url"
         assert js[0].data == "/static/catalog.js"
         assert "function Annotatable(" in js[1].data
+
+    def test_studio_view_loads_catalog_before_editor_js(self):
+        """The editor's JS gets the block's translation catalog too, loaded before it."""
+        runtime = TestRuntime()
+        block = AnnotatableBlock(
+            runtime,
+            DictFieldData({"data": AnnotatableBlockTestCase.sample_xml}),
+            ScopeIds("user_id", "block_type", "block_id", "context_key"),
+        )
+        with patch("xblock.runtime.NullI18nService.get_javascript_i18n_catalog_url", return_value="/static/catalog.js"):
+            fragment = block.studio_view()
+
+        js = [r for r in fragment.resources if r.mimetype == "application/javascript"]
+        assert js[0].kind == "url"
+        assert js[0].data == "/static/catalog.js"
+        assert "function AnnotatableEditor(" in js[1].data
+
+
+class AnnotatableStaticAssetsTest(unittest.TestCase):
+    """Checks on the block's static JS and CSS, which the built-in block got right."""
+
+    @staticmethod
+    def read(path):
+        return resources.files("xblock_annotatable").joinpath(path).read_text(encoding="utf-8")
+
+    def make_block(self):
+        return AnnotatableBlock(
+            TestRuntime(),
+            DictFieldData({"data": AnnotatableBlockTestCase.sample_xml}),
+            ScopeIds("user_id", "block_type", "block_id", "context_key"),
+        )
+
+    def test_editor_does_not_replace_platform_global(self):
+        """
+        The editor's initializer isn't named ``XMLEditingDescriptor``.
+
+        The platform defines a global with that name for other blocks' XML editors
+        (``xmodule/js/src/raw/edit/xml.js``), and the editor's JS would replace it.
+        """
+        fragment = self.make_block().studio_view()
+        js = self.read("static/js/src/annotatable_editor.js")
+
+        assert fragment.js_init_fn == "AnnotatableEditor"
+        assert f"function {fragment.js_init_fn}(runtime, element)" in js
+        assert "function XMLEditingDescriptor" not in js
+
+    def test_editor_messages_are_translatable(self):
+        """The editor's save and error messages go through gettext()."""
+        js = self.read("static/js/src/annotatable_editor.js")
+        for message in (
+            "Saving...",
+            "Unable to save",
+            "There was an issue saving the settings. Please try again.",
+        ):
+            assert f"gettext('{message}')" in js, message
+        assert "window.XBlockAnnotatableI18N" in js
+
+    def test_css_rules_are_scoped_to_the_block(self):
+        """Every CSS rule is scoped to the block's root element, so it can't restyle other blocks."""
+        for path, root in (
+            ("static/css/annotatable.css", ".annotatable-wrapper"),
+            ("static/css/annotatable_editor.css", ".annotatable-editor"),
+        ):
+            css = re.sub(r"/\*.*?\*/", "", self.read(path), flags=re.S)
+            selectors = [s.strip() for s in re.findall(r"([^{}@;]+)\{", css)]
+            assert selectors, path
+            for selector in selectors:
+                assert selector == root or selector.startswith(f"{root} "), (path, selector)
+
+    def test_editor_root_has_scope_class(self):
+        """The editor's root element carries the class its CSS is scoped to."""
+        html = self.make_block().studio_view().content
+        assert 'class="editor-with-buttons annotatable-editor"' in html
