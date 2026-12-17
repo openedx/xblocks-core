@@ -427,6 +427,26 @@ class VideoBlockImportTestCase(TestCase):
             },
         )
 
+    def test_parse_xml_keeps_static_handout(self):
+        """
+        Test that a portable /static/ handout is kept as-is on import instead of failing to parse.
+        """
+        handout_link = "/static/test.png"
+        module_system = DummyRuntime(load_error_blocks=True)
+        module_system.id_generator.target_course_id = CourseKey.from_string("course-v1:test_org+test_course+test_run")
+        xml_object = etree.fromstring(
+            f"""
+            <video display_name="Test Video">
+              <source src="http://www.example.com/source.mp4"/>
+              <handout src="{handout_link}"/>
+            </video>
+        """
+        )
+
+        output = VideoBlock.parse_xml(xml_object, module_system, None)
+
+        assert output.handout == handout_link
+
     def test_parse_xml_missing_attributes(self):
         """
         Ensure that attributes have the right values if they aren't

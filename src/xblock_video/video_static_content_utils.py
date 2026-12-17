@@ -35,7 +35,11 @@ def get_location_from_path(path):
         # TODO - re-address this once LMS-11198 is tackled.
         if path.startswith("/") or path.endswith("/"):
             # try stripping off the leading/trailing slash and try again
-            return AssetKey.from_string(path.strip("/"))
+            try:
+                return AssetKey.from_string(path.strip("/"))
+            except InvalidKeyError:
+                # e.g. a course-agnostic "/static/<name>" path, which is not an asset key
+                return None
         return None
 
 
