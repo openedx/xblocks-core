@@ -182,6 +182,63 @@ class VideoBlockTestBase(unittest.TestCase):
             self.assertXmlEqual(left, right)
 
 
+class _ParentEditorSavedMixin:
+    """
+    Stands in for a runtime mixin that defines `editor_saved`, like the platform's upstream sync mixin.
+    """
+
+    editor_saved_calls = None
+
+    def editor_saved(self, user, old_metadata, old_content):
+        self.editor_saved_calls = [(user, old_metadata, old_content)]
+
+
+class _MixedVideoBlock(VideoBlock, _ParentEditorSavedMixin):
+    """
+    VideoBlock mixed with a parent `editor_saved`, the way the platform's runtime mixes it.
+    """
+
+
+class VideoBlockEditorSavedTest(unittest.TestCase):
+    """
+    Tests for VideoBlock.editor_saved.
+    """
+
+    def _block(self, block_class):
+        usage_key = CourseLocator("org", "course", "run").make_usage_key("video", "SampleVideo")
+        return DummyRuntime().construct_xblock_from_class(
+            block_class,
+            scope_ids=ScopeIds(None, None, usage_key, usage_key),
+            field_data=DictFieldData({}),
+        )
+
+    def test_calls_parent_editor_saved(self):
+        """
+        The parent's `editor_saved` runs, so runtime mixins can record the save.
+        """
+        block = self._block(_MixedVideoBlock)
+        user = Mock(id=7)
+        old_metadata = {"display_name": "Old title"}
+
+        block.editor_saved(user, old_metadata, {})
+
+        assert block.editor_saved_calls == [(user, old_metadata, {})]
+        video_config = block.runtime.service(block, "video_config")
+        video_config.handle_editor_saved.assert_called_once_with(block, 7, old_metadata)
+
+    def test_without_parent_editor_saved(self):
+        """
+        A runtime without a parent `editor_saved` still gets the video handling.
+        """
+        block = self._block(VideoBlock)
+        user = Mock(id=7)
+
+        block.editor_saved(user, {}, {})
+
+        video_config = block.runtime.service(block, "video_config")
+        video_config.handle_editor_saved.assert_called_once_with(block, 7, {})
+
+
 class TestCreateYoutubeString(VideoBlockTestBase):
     """
     Checks that create_youtube_string correcty extracts information from Video block.

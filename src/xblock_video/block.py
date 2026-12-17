@@ -577,7 +577,7 @@ class VideoBlock(
             )
         return validation
 
-    def editor_saved(self, user, old_metadata, old_content):  # lint-amnesty, pylint: disable=unused-argument
+    def editor_saved(self, user, old_metadata, old_content):
         """
         Used to update video values during `self`:save method from CMS.
         old_metadata: dict, values of fields of `self` with scope=settings which were explicitly set by user.
@@ -594,6 +594,12 @@ class VideoBlock(
         That means that html5_sources are always in list of fields that were changed (`metadata` param in save_item).
         This should be fixed too.
         """
+        # Let runtime mixins handle the save too. For example, the platform's upstream sync
+        # mixin records course-side customizations here so library syncs don't overwrite them.
+        parent_editor_saved = getattr(super(), "editor_saved", None)
+        if parent_editor_saved:
+            parent_editor_saved(user, old_metadata, old_content)
+
         video_config_service = self.runtime.service(self, "video_config")
         if video_config_service:
             video_config_service.handle_editor_saved(self, user.id, old_metadata)
