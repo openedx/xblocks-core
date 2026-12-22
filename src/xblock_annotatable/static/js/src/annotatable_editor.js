@@ -27,11 +27,22 @@ function AnnotatableEditor(runtime, element) {
         return;
     }
 
-    var editBox = CodeMirror.fromTextArea(textarea, {
+    /*
+    Studio pages load CodeMirror, like for the built-in block's XML editor. The v2 content
+    library editor page (xblock_v2/xblock_iframe.html) doesn't, so use the plain textarea there.
+    */
+    var editBox = window.CodeMirror ? CodeMirror.fromTextArea(textarea, {
         mode: 'xml',
         lineNumbers: true,
         lineWrapping: true
-    });
+    }) : plainTextEditor(textarea);
+
+    function plainTextEditor(box) {
+        return {
+            getValue: function() { return box.value; },
+            refresh: function() {}
+        };
+    }
 
     if (_debug) {
         console.log('loaded AnnotatableEditor');
@@ -114,8 +125,8 @@ function AnnotatableEditor(runtime, element) {
         setActive($('.wrapper-comp-editor', el), mode === 'editor');
         setActive($('.wrapper-comp-settings', el), mode === 'settings');
         if (modesList) {
-            modesList.find('a').removeClass('is-set');
-            modesList.find('.' + mode + '-button').addClass('is-set');
+            modesList.find('a').removeClass('is-set').removeAttr('aria-current');
+            modesList.find('.' + mode + '-button').addClass('is-set').attr('aria-current', 'true');
         }
         if (mode === 'editor') {
             // CodeMirror can't measure itself while hidden.
