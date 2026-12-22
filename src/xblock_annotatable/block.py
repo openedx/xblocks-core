@@ -16,6 +16,7 @@ from web_fragments.fragment import Fragment
 from xblock.core import XBlock
 from xblock.fields import Scope, String, XMLString
 from xblock.utils.resources import ResourceLoader
+from xblock.utils.studio_editable import StudioEditableXBlockMixin
 
 from xblocks_core.legacy_utils.xml_utils import LegacyXmlMixin
 
@@ -35,7 +36,7 @@ class SerializationError(Exception):
 
 
 @XBlock.needs("i18n")
-class AnnotatableBlock(LegacyXmlMixin, XBlock):
+class AnnotatableBlock(StudioEditableXBlockMixin, LegacyXmlMixin, XBlock):
     """
     AnnotatableXBlock allows instructors to create annotated content that students can view interactively.
     Annotations can be styled and customized, with internationalization support for multilingual environments.
@@ -45,6 +46,8 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
     is_extracted = True
     i18n_js_namespace = "XBlockAnnotatableI18N"
 
+    editable_fields = ["display_name", "data"]
+
     display_name = String(
         display_name=_("Display Name"),
         help=_("The display name for this component."),
@@ -53,8 +56,11 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
     )
 
     data = XMLString(
+        display_name=_("XML"),
         help=_("XML data for the annotation"),
         scope=Scope.content,
+        multiline_editor=True,
+        resettable_editor=False,
         default=textwrap.dedent(
             markupsafe.Markup(
                 """
@@ -227,39 +233,13 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
         frag.initialize_js("Annotatable")
         return frag
 
-    def studio_view(self, context=None):  # pylint: disable=unused-argument
-        """Return the studio view."""
-        frag = Fragment()
-        frag.add_content(
-            resource_loader.render_django_template(
-                "templates/annotatable_editor.html",
-                {
-                    "data": self.data,
-                },
-                i18n_service=self.runtime.service(self, "i18n"),
-            )
-        )
-
-        frag.add_css(resource_loader.load_unicode("static/css/annotatable_editor.css"))
-        self._add_i18n_js_catalog(frag)
-        frag.add_javascript(resource_loader.load_unicode("static/js/src/annotatable_editor.js"))
-        frag.initialize_js("AnnotatableEditor")
-        return frag
-
-    @XBlock.json_handler
-    def submit_studio_edits(self, data, suffix=""):  # pylint: disable=unused-argument
-        """AJAX handler for saving the studio edits."""
-        display_name = data.get("display_name")
-        xml_data = data.get("data")
-
-        if display_name is not None:
-            self.display_name = display_name
-        # Like the built-in block (Studio's save handler skips an empty ``data``), never
-        # store an empty editor: keep the previous OLX instead.
-        if xml_data:
-            self.data = xml_data
-
-        return {"result": "success"}
+    def clean_studio_edits(self, data):
+        """
+        Never store an empty XML editor: keep the previous OLX instead, like the built-in
+        block (Studio's save handler skips an empty ``data``).
+        """
+        if "data" in data and not (data["data"] or "").strip():
+            del data["data"]
 
     @staticmethod
     def workbench_scenarios():

@@ -146,21 +146,38 @@ class AnnotatableBlockTestCase(unittest.TestCase):
         actual = self.annotatable._extract_instructions(xmltree)
         assert actual is None
 
-    def test_submit_studio_edits(self):
+    def _submit_studio_edits(self, values, defaults=()):
+        """Post the payload that the Studio editor (``StudioEditableXBlockMixin``) sends."""
         mock_request = MagicMock()
         mock_request.method = "POST"
-        mock_request.params = {
-            "display_name": "New Display Name",
-            "data": self.sample_xml,
-        }
-        mock_request.body = json.dumps(mock_request.params).encode("utf-8")
-
+        mock_request.body = json.dumps({"values": values, "defaults": list(defaults)}).encode("utf-8")
         response = self.annotatable.submit_studio_edits(mock_request)
+        return json.loads(response.body.decode("utf-8"))  # pylint: disable=no-member
 
-        response_body = json.loads(response.body.decode("utf-8"))  # pylint: disable=no-member
+    def test_studio_view_has_display_name_and_xml_fields(self):
+        """
+        The Studio editor lets authors set the display name, like the built-in block's
+        Settings tab, next to the XML.
+        """
+        html = self.annotatable.studio_view({}).content
+        assert 'data-field-name="display_name"' in html
+        assert 'data-field-name="data"' in html
+        assert re.search(r'<textarea[^>]*data-field-name="data"', html)
+
+    def test_submit_studio_edits(self):
+        response_body = self._submit_studio_edits({"display_name": "New Display Name", "data": self.sample_xml})
 
         self.assertEqual(response_body["result"], "success")
         self.assertEqual(self.annotatable.display_name, "New Display Name")
+        self.assertEqual(self.annotatable.data, self.sample_xml)
+
+    def test_submit_studio_edits_display_name_only(self):
+        """Renaming the block leaves its XML as it was."""
+        self.annotatable.data = self.sample_xml
+        response_body = self._submit_studio_edits({"display_name": "Renamed"})
+
+        self.assertEqual(response_body["result"], "success")
+        self.assertEqual(self.annotatable.display_name, "Renamed")
         self.assertEqual(self.annotatable.data, self.sample_xml)
 
     def test_submit_studio_edits_with_empty_editor(self):
@@ -169,16 +186,22 @@ class AnnotatableBlockTestCase(unittest.TestCase):
         of storing ``data = ""``.
         """
         self.annotatable.data = self.sample_xml
-        for empty in ("", None):
-            mock_request = MagicMock()
-            mock_request.method = "POST"
-            mock_request.body = json.dumps({"display_name": "Renamed", "data": empty}).encode("utf-8")
+        for empty in ("", "  \n", None):
+            response_body = self._submit_studio_edits({"display_name": "Renamed", "data": empty})
 
-            response = self.annotatable.submit_studio_edits(mock_request)
-
-            self.assertEqual(json.loads(response.body.decode("utf-8"))["result"], "success")  # pylint: disable=no-member
+            self.assertEqual(response_body["result"], "success")
             self.assertEqual(self.annotatable.display_name, "Renamed")
             self.assertEqual(self.annotatable.data, self.sample_xml)
+
+    def test_display_name_attribute_in_xml_does_not_rename(self):
+        """
+        A ``display_name`` attribute typed into the XML isn't the block's name (only OLX
+        import reads it), so the Display Name field is the way to rename the block.
+        """
+        xml = self.sample_xml.replace('display_name="Iliad"', 'display_name="From XML"')
+        self._submit_studio_edits({"data": xml})
+        self.assertEqual(self.annotatable.display_name, "Annotation")
+        assert 'display_name="From XML"' not in self.annotatable._render_content()
 
     def _block_with_data(self, data):
         runtime = TestRuntime()
@@ -267,22 +290,6 @@ class AnnotatableBlockI18nJsCatalogTest(unittest.TestCase):
         assert js[0].data == "/static/catalog.js"
         assert "function Annotatable(" in js[1].data
 
-    def test_studio_view_loads_catalog_before_editor_js(self):
-        """The editor's JS gets the block's translation catalog too, loaded before it."""
-        runtime = TestRuntime()
-        block = AnnotatableBlock(
-            runtime,
-            DictFieldData({"data": AnnotatableBlockTestCase.sample_xml}),
-            ScopeIds("user_id", "block_type", "block_id", "context_key"),
-        )
-        with patch("xblock.runtime.NullI18nService.get_javascript_i18n_catalog_url", return_value="/static/catalog.js"):
-            fragment = block.studio_view()
-
-        js = [r for r in fragment.resources if r.mimetype == "application/javascript"]
-        assert js[0].kind == "url"
-        assert js[0].data == "/static/catalog.js"
-        assert "function AnnotatableEditor(" in js[1].data
-
 
 class AnnotatableStaticAssetsTest(unittest.TestCase):
     """Checks on the block's static JS and CSS, which the built-in block got right."""
@@ -291,51 +298,11 @@ class AnnotatableStaticAssetsTest(unittest.TestCase):
     def read(path):
         return resources.files("xblock_annotatable").joinpath(path).read_text(encoding="utf-8")
 
-    def make_block(self):
-        return AnnotatableBlock(
-            TestRuntime(),
-            DictFieldData({"data": AnnotatableBlockTestCase.sample_xml}),
-            ScopeIds("user_id", "block_type", "block_id", "context_key"),
-        )
-
-    def test_editor_does_not_replace_platform_global(self):
-        """
-        The editor's initializer isn't named ``XMLEditingDescriptor``.
-
-        The platform defines a global with that name for other blocks' XML editors
-        (``xmodule/js/src/raw/edit/xml.js``), and the editor's JS would replace it.
-        """
-        fragment = self.make_block().studio_view()
-        js = self.read("static/js/src/annotatable_editor.js")
-
-        assert fragment.js_init_fn == "AnnotatableEditor"
-        assert f"function {fragment.js_init_fn}(runtime, element)" in js
-        assert "function XMLEditingDescriptor" not in js
-
-    def test_editor_messages_are_translatable(self):
-        """The editor's save and error messages go through gettext()."""
-        js = self.read("static/js/src/annotatable_editor.js")
-        for message in (
-            "Saving...",
-            "Unable to save",
-            "There was an issue saving the settings. Please try again.",
-        ):
-            assert f"gettext('{message}')" in js, message
-        assert "window.XBlockAnnotatableI18N" in js
-
     def test_css_rules_are_scoped_to_the_block(self):
         """Every CSS rule is scoped to the block's root element, so it can't restyle other blocks."""
-        for path, root in (
-            ("static/css/annotatable.css", ".annotatable-wrapper"),
-            ("static/css/annotatable_editor.css", ".annotatable-editor"),
-        ):
+        for path, root in (("static/css/annotatable.css", ".annotatable-wrapper"),):
             css = re.sub(r"/\*.*?\*/", "", self.read(path), flags=re.S)
             selectors = [s.strip() for s in re.findall(r"([^{}@;]+)\{", css)]
             assert selectors, path
             for selector in selectors:
                 assert selector == root or selector.startswith(f"{root} "), (path, selector)
-
-    def test_editor_root_has_scope_class(self):
-        """The editor's root element carries the class its CSS is scoped to."""
-        html = self.make_block().studio_view().content
-        assert 'class="editor-with-buttons annotatable-editor"' in html
