@@ -1,7 +1,8 @@
 .annotatable-editor .wrapper-comp-editor {
     display: block;
 }
-.annotatable-editor .wrapper-comp-editor.is-inactive {
+.annotatable-editor .wrapper-comp-editor.is-inactive,
+.annotatable-editor .wrapper-comp-settings.is-inactive {
     display: none;
 }
 .annotatable-editor .wrapper-comp-editor.latex-problem {
@@ -14,4 +15,32 @@
     background: #fff;
     font-size: 13px;
     color: #3c3c3c;
+}
+/* The "Editor" and "Settings" buttons outside a Studio modal (Studio styles them in its header). */
+.annotatable-editor .annotatable-editor-modes {
+    margin: 0 0 10px;
+    padding: 0;
+    list-style: none;
+    text-align: right;
+}
+.annotatable-editor .annotatable-editor-modes .action-item {
+    display: inline-block;
+    margin-left: 10px;
+}
+.annotatable-editor .annotatable-editor-modes .action-item a {
+    display: inline-block;
+    padding: 5px 10px;
+    text-transform: uppercase;
+    color: #3c3c3c;
+    background-color: #f2f2f2;
+}
+.annotatable-editor .annotatable-editor-modes .action-item a.is-set {
+    color: #fff;
+    background-color: #646464;
+}
+/* Some pages (e.g. the v2 library editor) lay out .editor-with-buttons as a column with space
+   between its children: let the open pane take the free space, so it stays under the buttons. */
+.annotatable-editor .wrapper-comp-editor,
+.annotatable-editor .wrapper-comp-settings {
+    flex-grow: 1;
 }

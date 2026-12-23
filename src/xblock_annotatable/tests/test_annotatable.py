@@ -169,16 +169,67 @@ class AnnotatableBlockTestCase(unittest.TestCase):
         of storing ``data = ""``.
         """
         self.annotatable.data = self.sample_xml
-        for empty in ("", None):
-            mock_request = MagicMock()
-            mock_request.method = "POST"
-            mock_request.body = json.dumps({"display_name": "Renamed", "data": empty}).encode("utf-8")
+        for empty in ("", "  \n", None):
+            response_body = self._submit_studio_edits({"display_name": "Renamed", "data": empty})
 
-            response = self.annotatable.submit_studio_edits(mock_request)
-
-            self.assertEqual(json.loads(response.body.decode("utf-8"))["result"], "success")  # pylint: disable=no-member
+            self.assertEqual(response_body["result"], "success")
             self.assertEqual(self.annotatable.display_name, "Renamed")
             self.assertEqual(self.annotatable.data, self.sample_xml)
+
+    def _submit_studio_edits(self, payload):
+        """Post ``payload`` to the editor's save handler and return the JSON response."""
+        mock_request = MagicMock()
+        mock_request.method = "POST"
+        mock_request.body = json.dumps(payload).encode("utf-8")
+        response = self.annotatable.submit_studio_edits(mock_request)
+        return json.loads(response.body.decode("utf-8"))  # pylint: disable=no-member
+
+    def test_submit_studio_edits_without_display_name(self):
+        """A payload without ``display_name`` (the editor before the Settings tab) keeps the name."""
+        self.annotatable.display_name = "Kept"
+        self._submit_studio_edits({"data": self.sample_xml})
+        self.assertEqual(self.annotatable.display_name, "Kept")
+        self.assertEqual(self.annotatable.data, self.sample_xml)
+
+    def test_submit_studio_edits_clears_display_name(self):
+        """``display_name: null`` resets the name to its default, like the built-in "Clear" button."""
+        self.annotatable.display_name = "Renamed"
+        self._submit_studio_edits({"display_name": None, "data": self.sample_xml})
+        self.assertEqual(self.annotatable.display_name, "Annotation")
+        assert not AnnotatableBlock.display_name.is_set_on(self.annotatable)
+
+    def test_display_name_attribute_in_xml_does_not_rename(self):
+        """
+        A ``display_name`` attribute typed into the XML isn't the block's name (only OLX
+        import reads it), so the Settings tab is the way to rename the block.
+        """
+        xml = self.sample_xml.replace('display_name="Iliad"', 'display_name="From XML"')
+        self._submit_studio_edits({"data": xml})
+        self.assertEqual(self.annotatable.display_name, "Annotation")
+        assert 'display_name="From XML"' not in self.annotatable._render_content()
+
+    def test_studio_view_has_settings_tab(self):
+        """
+        Like the built-in block, the editor has a Settings tab with the Display Name, its
+        help text and a "Clear" button that is active only when the name is set.
+        """
+        html = self.annotatable.studio_view({}).content
+        assert 'class="wrapper-comp-editor is-active"' in html
+        assert 'class="wrapper-comp-settings is-inactive"' in html
+        assert re.search(
+            r'<input class="input setting-input" type="text" id="[^"]+" name="display_name"\s+'
+            r'value="Annotation" data-default-value="Annotation"/>',
+            html,
+        )
+        assert "The display name for this component." in html
+        assert "action setting-clear inactive" in html
+        assert 'class="field comp-setting-entry metadata_entry"' in html
+
+        self.annotatable.display_name = "<b>Renamed</b>"
+        html = self.annotatable.studio_view({}).content
+        assert 'value="&lt;b&gt;Renamed&lt;/b&gt;"' in html
+        assert "action setting-clear active" in html
+        assert 'class="field comp-setting-entry metadata_entry is-set"' in html
 
     def _block_with_data(self, data):
         runtime = TestRuntime()
@@ -316,6 +367,9 @@ class AnnotatableStaticAssetsTest(unittest.TestCase):
         """The editor's save and error messages go through gettext()."""
         js = self.read("static/js/src/annotatable_editor.js")
         for message in (
+            "Editor",
+            "Settings",
+            "Edit Title",
             "Saving...",
             "Unable to save",
             "There was an issue saving the settings. Please try again.",

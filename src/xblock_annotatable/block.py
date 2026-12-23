@@ -229,12 +229,17 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
 
     def studio_view(self, context=None):  # pylint: disable=unused-argument
         """Return the studio view."""
+        display_name_field = type(self).display_name
         frag = Fragment()
         frag.add_content(
             resource_loader.render_django_template(
                 "templates/annotatable_editor.html",
                 {
                     "data": self.data,
+                    "display_name": self.display_name,
+                    "display_name_default": display_name_field.default,
+                    "display_name_is_set": display_name_field.is_set_on(self),
+                    "display_name_id": f"annotatable-display-name-{uuid.uuid4().hex}",
                 },
                 i18n_service=self.runtime.service(self, "i18n"),
             )
@@ -248,15 +253,23 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
 
     @XBlock.json_handler
     def submit_studio_edits(self, data, suffix=""):  # pylint: disable=unused-argument
-        """AJAX handler for saving the studio edits."""
-        display_name = data.get("display_name")
-        xml_data = data.get("data")
+        """
+        AJAX handler for saving the studio edits.
 
-        if display_name is not None:
-            self.display_name = display_name
+        ``display_name`` is optional: a string sets it and ``null`` resets it to the default,
+        like the "Clear" button of the built-in block's Settings tab.
+        """
+        if "display_name" in data:
+            if data["display_name"] is None:
+                del self.display_name
+            else:
+                self.display_name = data["display_name"]
+
         # Like the built-in block (Studio's save handler skips an empty ``data``), never
-        # store an empty editor: keep the previous OLX instead.
-        if xml_data:
+        # store an empty editor: keep the previous OLX instead. Unlike it, also ignore an
+        # editor holding only whitespace, which would otherwise wipe the annotation.
+        xml_data = data.get("data")
+        if xml_data and xml_data.strip():
             self.data = xml_data
 
         return {"result": "success"}

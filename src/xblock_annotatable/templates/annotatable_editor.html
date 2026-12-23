@@ -1,9 +1,36 @@
 {% load i18n %}
 <div class="editor-with-buttons annotatable-editor">
-  <div class="wrapper-comp-editor" id="editor-tab">
+  {% comment %}
+    Studio's modal header gets "Editor" and "Settings" buttons from the block's JS, like the
+    built-in block's raw XML editor. Outside Studio, the JS shows these buttons here instead.
+  {% endcomment %}
+  <ul class="annotatable-editor-modes action-list" hidden></ul>
+
+  <div class="wrapper-comp-editor is-active" id="editor-tab">
     <section class="raw-edit">
       <textarea name="data" class="edit-box" rows="8" cols="40">{{ data }}</textarea>
     </section>
+  </div>
+
+  {% comment %}
+    Same markup as Studio's Settings tab (cms/templates/js/metadata-editor.underscore and
+    metadata-string-entry.underscore), so Studio styles it the same way.
+  {% endcomment %}
+  <div class="wrapper-comp-settings is-inactive" id="settings-tab">
+    <ul class="list-input settings-list">
+      <li class="field comp-setting-entry metadata_entry{% if display_name_is_set %} is-set{% endif %}">
+        <div class="wrapper-comp-setting">
+          <label class="label setting-label" for="{{ display_name_id }}">{% trans "Display Name" %}</label>
+          <input class="input setting-input" type="text" id="{{ display_name_id }}" name="display_name"
+                 value="{{ display_name }}" data-default-value="{{ display_name_default }}"/>
+          <button class="action setting-clear {% if display_name_is_set %}active{% else %}inactive{% endif %}"
+                  type="button" name="setting-clear" value="{% trans "Clear" %}" data-tooltip="{% trans "Clear" %}">
+            <span class="icon fa fa-undo" aria-hidden="true"></span><span class="sr">{% trans "Clear Value" %}</span>
+          </button>
+        </div>
+        <span class="tip setting-help">{% trans "The display name for this component." %}</span>
+      </li>
+    </ul>
   </div>
 
   <div class="xblock-actions">
