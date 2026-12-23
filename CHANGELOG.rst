@@ -14,6 +14,14 @@ Change Log
 Unreleased
 **********
 
+0.16.4 - 2026-12-23
+**********************************************
+
+Fixed
+=====
+* Keep a video whose handout is a course-agnostic ``/static/`` path on course
+  import, instead of dropping it from its unit.
+
 0.16.3 - 2026-12-04
 **********************************************
 
