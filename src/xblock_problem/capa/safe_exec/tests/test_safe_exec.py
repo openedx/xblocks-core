@@ -211,35 +211,28 @@ class TestSafeExecCaching(unittest.TestCase):
         safe_exec(code, g, cache=DictCache(cache))
         assert g["a"] == 12345
 
-    def test_cache_exceptions(self):
-        """Test caching of exceptions in safe_exec."""
-        # Used to be that running code that raised an exception didn't cache
-        # the result.  Check that now it does.
-        code = "1/0"
-        g = {}
+    def test_cache_skips_errors(self):
+        """Test a failed run is not cached."""
         cache = {}
         with pytest.raises(SafeExecException):
-            safe_exec(code, g, cache=DictCache(cache))
+            safe_exec("1/0", {}, cache=DictCache(cache))
+        assert not cache
 
-        # The exception should be in the cache now.
-        assert len(cache) == 1
-        cache_exc_msg, cache_globals = list(cache.values())[0]  # pylint: disable=unused-variable
-        assert "ZeroDivisionError" in cache_exc_msg
+    @patch("xblock_problem.capa.safe_exec.safe_exec.get_remote_exec", return_value=(None, None))
+    def test_cache_key_includes_files(self, remote_exec):
+        """Test different python_lib.zip contents are cached separately."""
+        cache = DictCache({})
+        for data in (b"one", b"two"):
+            safe_exec("a = 1", {}, python_path=["python_lib.zip"], extra_files=[("python_lib.zip", data)], cache=cache)
+        assert remote_exec.call_count == 2
 
-        # Change the value stored in the cache, the result should change.
-        cache[list(cache.keys())[0]] = ("Hey there!", {})
-
-        with pytest.raises(SafeExecException):
-            safe_exec(code, g, cache=DictCache(cache))
-
-        assert len(cache) == 1
-        cache_exc_msg, cache_globals = list(cache.values())[0]
-        assert "Hey there!" == cache_exc_msg
-
-        # Change it again, now no exception!
-        cache[list(cache.keys())[0]] = (None, {"a": 17})
-        safe_exec(code, g, cache=DictCache(cache))
-        assert g["a"] == 17
+    @patch("xblock_problem.capa.safe_exec.safe_exec.get_remote_exec", return_value=(None, None))
+    def test_cache_key_includes_limits_context(self, remote_exec):
+        """Test different limit_overrides_context values are cached separately."""
+        cache = DictCache({})
+        for context in ("course-v1:a+b+1", "course-v1:a+b+2"):
+            safe_exec("a = 1", {}, limit_overrides_context=context, cache=cache)
+        assert remote_exec.call_count == 2
 
     def test_unicode_submission(self):
         """Test safe_exec handles non-ASCII unicode."""
