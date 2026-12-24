@@ -150,10 +150,23 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
                 delete_key = value["_delete"]
                 del el.attrib[delete_key]
 
+    def _get_xmltree(self):
+        """
+        Parse ``self.data`` into an element tree.
+
+        ``definition_from_xml`` no longer produces empty ``data``, but blocks parsed by
+        earlier releases (which stored a bare ``<annotatable/>`` as ``""``) may still have
+        it. Treat that as an empty annotatable instead of failing with
+        ``XMLSyntaxError: Document is empty``.
+        """
+        if not (self.data or "").strip():
+            return etree.Element("annotatable")
+        return etree.fromstring(self.data)
+
     def _render_content(self):
         """Renders annotatable content with annotation spans and returns HTML."""
 
-        xmltree = etree.fromstring(self.data)
+        xmltree = self._get_xmltree()
         self._extract_instructions(xmltree)
 
         xmltree.tag = "div"
@@ -181,7 +194,7 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
         return {
             "element_id": uuid.uuid1(0),
             "display_name": self.display_name,
-            "instructions_html": self._extract_instructions(etree.fromstring(self.data)),
+            "instructions_html": self._extract_instructions(self._get_xmltree()),
             "content_html": self._render_content(),
         }
 
@@ -216,31 +229,47 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
 
     def studio_view(self, context=None):  # pylint: disable=unused-argument
         """Return the studio view."""
+        display_name_field = type(self).display_name
         frag = Fragment()
         frag.add_content(
             resource_loader.render_django_template(
                 "templates/annotatable_editor.html",
                 {
                     "data": self.data,
+                    "display_name": self.display_name,
+                    "display_name_default": display_name_field.default,
+                    "display_name_is_set": display_name_field.is_set_on(self),
+                    "display_name_id": f"annotatable-display-name-{uuid.uuid4().hex}",
                 },
                 i18n_service=self.runtime.service(self, "i18n"),
             )
         )
 
         frag.add_css(resource_loader.load_unicode("static/css/annotatable_editor.css"))
+        self._add_i18n_js_catalog(frag)
         frag.add_javascript(resource_loader.load_unicode("static/js/src/annotatable_editor.js"))
-        frag.initialize_js("XMLEditingDescriptor")
+        frag.initialize_js("AnnotatableEditor")
         return frag
 
     @XBlock.json_handler
     def submit_studio_edits(self, data, suffix=""):  # pylint: disable=unused-argument
-        """AJAX handler for saving the studio edits."""
-        display_name = data.get("display_name")
-        xml_data = data.get("data")
+        """
+        AJAX handler for saving the studio edits.
 
-        if display_name is not None:
-            self.display_name = display_name
-        if xml_data is not None:
+        ``display_name`` is optional: a string sets it and ``null`` resets it to the default,
+        like the "Clear" button of the built-in block's Settings tab.
+        """
+        if "display_name" in data:
+            if data["display_name"] is None:
+                del self.display_name
+            else:
+                self.display_name = data["display_name"]
+
+        # Like the built-in block (Studio's save handler skips an empty ``data``), never
+        # store an empty editor: keep the previous OLX instead. Unlike it, also ignore an
+        # editor holding only whitespace, which would otherwise wipe the annotation.
+        xml_data = data.get("data")
+        if xml_data and xml_data.strip():
             self.data = xml_data
 
         return {"result": "success"}
@@ -286,28 +315,20 @@ class AnnotatableBlock(LegacyXmlMixin, XBlock):
 
     @classmethod
     def definition_from_xml(cls, xml_object, system):
-        if len(xml_object) == 0 and len(list(xml_object.items())) == 0:
-            return {"data": ""}, []
+        # Store the OLX as-is, even for a bare ``<annotatable/>``. The built-in block used
+        # ``RawMixin`` (not ``EmptyDataRawMixin``), so its ``data`` was never empty.
         return {"data": etree.tostring(xml_object, pretty_print=True, encoding="unicode")}, []
 
     def definition_to_xml(self, resource_fs):
         """
-        Return an Element if we've kept the import OLX, or None otherwise.
+        Return the Element for the stored OLX.
         """
-        # If there's no self.data, it means that an XBlock/XModule originally
-        # existed for this data at the time of import/editing, but was later
-        # uninstalled. RawDescriptor therefore never got to preserve the
-        # original OLX that came in, and we have no idea how it should be
-        # serialized for export. It's possible that we could do some smarter
-        # fallback here and attempt to extract the data, but it's reasonable
-        # and simpler to just skip this node altogether.
-        if not self.data:
-            log.warning(
-                "Could not serialize %s: No XBlock installed for '%s' tag.",
-                self.usage_key,
-                self.usage_key.block_type,
-            )
-            return None
+        # Empty ``data`` doesn't mean an uninstalled XBlock here (that case never reaches
+        # this class). It's a bare ``<annotatable/>`` that an earlier release stored as
+        # ``""``. Export it as one, instead of returning None, which drops the block's
+        # file and makes the exported course fail to import.
+        if not (self.data or "").strip():
+            return etree.Element("annotatable")
 
         # Normal case: Just echo back the original OLX we saved.
         try:

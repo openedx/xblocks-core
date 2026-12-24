@@ -8,7 +8,9 @@ from collections import namedtuple
 from unittest import TestCase, mock
 
 import ddt
+from django.test import override_settings
 from lxml import etree
+from opaque_keys.edx.locator import BlockUsageLocator, CourseLocator
 from xblock.core import XBlockMixin
 from xblock.field_data import DictFieldData
 from xblock.fields import NO_CACHE_VALUE, UNIQUE_ID, Boolean, Date, Scope, ScopeIds
@@ -214,3 +216,79 @@ class DiscussionXBlockImportExportTests(TestCase):
         block.add_xml_to_node(target_node)
         assert target_node.tag == "discussion"
         assert target_node.attrib["discussion_id"], discussion_id
+
+
+@ddt.ddt
+class DiscussionXBlockServiceTests(TestCase):
+    """
+    Tests for how the block uses the ``discussion_config_service``.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.usage_key = BlockUsageLocator(CourseLocator("org", "course", "run"), "discussion", "test")
+        self.keys = ScopeIds("any_user", "discussion", "def_id", self.usage_key)
+        self.discussion_config = mock.Mock()
+        self.discussion_config.is_discussion_visible.return_value = True
+        self.discussion_config.is_discussion_enabled = mock.Mock(return_value=True)
+        self.discussion_config.has_permission.return_value = True
+        self.services = {
+            "discussion_config_service": self.discussion_config,
+            "user": mock.Mock(_django_user=mock.Mock(is_authenticated=True)),
+        }
+        self.runtime_mock = mock.Mock(spec=Runtime)
+        self.runtime_mock.service = mock.Mock(side_effect=lambda block, name: self.services.get(name))
+        self.block = DiscussionXBlock(self.runtime_mock, scope_ids=self.keys, field_data=DictFieldData({}))
+
+    def _student_view(self):
+        """
+        Render ``student_view`` and return the fragment and the ``render_to_string`` mock.
+        """
+        with (
+            override_settings(PLATFORM_NAME="Test Platform"),
+            mock.patch(
+                "xblock_discussion.block.render_to_string", return_value="<div>inline discussion</div>"
+            ) as render,
+        ):
+            fragment = self.block.student_view()
+        return fragment, render
+
+    @ddt.data(True, False)
+    def test_student_view_respects_is_discussion_enabled(self, enabled):
+        """
+        The inline discussion renders only when the service's ``is_discussion_enabled()`` returns True.
+        """
+        self.discussion_config.is_discussion_enabled.return_value = enabled
+
+        fragment, render = self._student_view()
+
+        self.discussion_config.is_discussion_enabled.assert_called_once_with()
+        assert render.called is enabled
+        assert ("inline discussion" in fragment.content) is enabled
+
+    def test_service_receives_course_key(self):
+        """
+        The service gets the block's course key, not ``None`` or the usage key.
+        """
+        course_key = self.usage_key.context_key
+
+        self._student_view()
+
+        self.discussion_config.is_discussion_visible.assert_called_once_with(course_key)
+        for call in self.discussion_config.has_permission.call_args_list:
+            assert call.args[2] == course_key
+        assert self.discussion_config.has_permission.call_count == 3
+
+    def test_without_discussion_config_service(self):
+        """
+        A runtime without ``discussion_config_service`` hides the block instead of raising.
+        """
+        del self.services["discussion_config_service"]
+
+        assert self.block.is_visible is False
+        assert self.block.is_discussion_enabled is False
+        assert self.block.has_permission("create_thread") is False
+
+        fragment, render = self._student_view()
+        assert fragment.content == ""
+        render.assert_not_called()

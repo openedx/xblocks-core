@@ -29,14 +29,15 @@ def get_location_from_path(path):
     """
     Generate an AssetKey for the given path (old c4x/org/course/asset/name syntax).
     """
-    try:
-        return AssetKey.from_string(path)
-    except InvalidKeyError:
-        # TODO - re-address this once LMS-11198 is tackled.
-        if path.startswith("/") or path.endswith("/"):
-            # try stripping off the leading/trailing slash and try again
-            return AssetKey.from_string(path.strip("/"))
-        return None
+    # TODO - re-address this once LMS-11198 is tackled.
+    # Try the path as is, then with its leading/trailing slash stripped off (skipped when there's none).
+    for candidate in dict.fromkeys((path, path.strip("/"))):
+        try:
+            return AssetKey.from_string(candidate)
+        except InvalidKeyError:
+            continue
+    # e.g. a course-agnostic "/static/<name>" path, which is not an asset key
+    return None
 
 
 def serialize_asset_key_with_slash(asset_key):

@@ -182,6 +182,63 @@ class VideoBlockTestBase(unittest.TestCase):
             self.assertXmlEqual(left, right)
 
 
+class _ParentEditorSavedMixin:
+    """
+    Stands in for a runtime mixin that defines `editor_saved`, like the platform's upstream sync mixin.
+    """
+
+    editor_saved_calls = None
+
+    def editor_saved(self, user, old_metadata, old_content):
+        self.editor_saved_calls = [(user, old_metadata, old_content)]
+
+
+class _MixedVideoBlock(VideoBlock, _ParentEditorSavedMixin):
+    """
+    VideoBlock mixed with a parent `editor_saved`, the way the platform's runtime mixes it.
+    """
+
+
+class VideoBlockEditorSavedTest(unittest.TestCase):
+    """
+    Tests for VideoBlock.editor_saved.
+    """
+
+    def _block(self, block_class):
+        usage_key = CourseLocator("org", "course", "run").make_usage_key("video", "SampleVideo")
+        return DummyRuntime().construct_xblock_from_class(
+            block_class,
+            scope_ids=ScopeIds(None, None, usage_key, usage_key),
+            field_data=DictFieldData({}),
+        )
+
+    def test_calls_parent_editor_saved(self):
+        """
+        The parent's `editor_saved` runs, so runtime mixins can record the save.
+        """
+        block = self._block(_MixedVideoBlock)
+        user = Mock(id=7)
+        old_metadata = {"display_name": "Old title"}
+
+        block.editor_saved(user, old_metadata, {})
+
+        assert block.editor_saved_calls == [(user, old_metadata, {})]
+        video_config = block.runtime.service(block, "video_config")
+        video_config.handle_editor_saved.assert_called_once_with(block, 7, old_metadata)
+
+    def test_without_parent_editor_saved(self):
+        """
+        A runtime without a parent `editor_saved` still gets the video handling.
+        """
+        block = self._block(VideoBlock)
+        user = Mock(id=7)
+
+        block.editor_saved(user, {}, {})
+
+        video_config = block.runtime.service(block, "video_config")
+        video_config.handle_editor_saved.assert_called_once_with(block, 7, {})
+
+
 class TestCreateYoutubeString(VideoBlockTestBase):
     """
     Checks that create_youtube_string correcty extracts information from Video block.
@@ -426,6 +483,26 @@ class VideoBlockImportTestCase(TestCase):
                 "transcripts": {"uk": "ukrainian_translation.srt", "de": "german_translation.srt"},
             },
         )
+
+    def test_parse_xml_keeps_static_handout(self):
+        """
+        Test that a portable /static/ handout is kept as-is on import instead of failing to parse.
+        """
+        handout_link = "/static/test.png"
+        module_system = DummyRuntime(load_error_blocks=True)
+        module_system.id_generator.target_course_id = CourseKey.from_string("course-v1:test_org+test_course+test_run")
+        xml_object = etree.fromstring(
+            f"""
+            <video display_name="Test Video">
+              <source src="http://www.example.com/source.mp4"/>
+              <handout src="{handout_link}"/>
+            </video>
+        """
+        )
+
+        output = VideoBlock.parse_xml(xml_object, module_system, None)
+
+        assert output.handout == handout_link
 
     def test_parse_xml_missing_attributes(self):
         """

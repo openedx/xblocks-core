@@ -109,7 +109,18 @@ class DiscussionXBlock(XBlock, StudioEditableXBlockMixin, LegacyXmlMixin):
         """
         Discussion Xblock does not support new OPEN_EDX provider
         """
-        return self.discussion_config.is_discussion_visible(self.context_key)
+        if self.discussion_config:
+            return self.discussion_config.is_discussion_visible(self.context_key)
+        return False
+
+    @property
+    def is_discussion_enabled(self):
+        """
+        Returns True if discussions are enabled; else False
+        """
+        if self.discussion_config:
+            return self.discussion_config.is_discussion_enabled()
+        return False
 
     @property
     def django_user(self):
@@ -181,7 +192,7 @@ class DiscussionXBlock(XBlock, StudioEditableXBlockMixin, LegacyXmlMixin):
                 ),
             )
 
-        if self.discussion_config.is_discussion_enabled:
+        if self.is_discussion_enabled:
             context = {
                 "discussion_id": self.discussion_id,
                 "display_name": self.display_name if self.display_name else _("Discussion"),

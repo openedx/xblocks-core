@@ -146,6 +146,17 @@ class HtmlBlockCourseApiTestCase(unittest.TestCase):
         rendered = module_system.render(block, view, {}).content
         assert html in rendered
 
+    def test_student_view_js(self):
+        """
+        Ensure that student_view ships the legacy display JS of the built-in block.
+        """
+        block = HtmlBlock(get_test_system(), DictFieldData({"data": "<p>x</p>"}), Mock())
+        fragment = block.student_view({})
+        js = "".join(r.data for r in fragment.resources if r.mimetype == "application/javascript")
+        assert fragment.js_init_fn == "HtmlBlock"
+        for name in ("executeModuleScripts", "setCollapsibles", "MathJax.typesetPromise"):
+            assert name in js
+
 
 class HtmlBlockSubstitutionTestCase(unittest.TestCase):
     """
