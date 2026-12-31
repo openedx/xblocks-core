@@ -1,7 +1,7 @@
 /* global YT */
 
 import VideoPlayer from "../../assets/js/src/03_video_player.js";
-import HLS from 'hls';
+import Hls from 'hls.js';
 import _ from 'underscore';
 
 (function() {
@@ -979,30 +979,25 @@ import _ from 'underscore';
 
                     describe('on safari', function() {
                         beforeEach(function() {
-                            spyOn(HLS, 'isSupported').and.returnValue(false);
+                            spyOn(Hls, 'isSupported').and.returnValue(false);
                             state = jasmine.initializeHLSPlayer();
                             state.canPlayHLS = true;
                             state.browserIsSafari = true;
                         });
 
                         it('can use native hls playback support', function() {
-                            // When HLS is not supported and browser reports Safari, native playback may be used
-                            // The assertion depends on init order - skip if hls.js was already chosen
-                            if (state.videoPlayer.player && state.videoPlayer.player.hls === undefined) {
-                                expect(state.videoPlayer.player.hls).toBeUndefined();
-                            }
+                            expect(state.videoPlayer.player.hls).toBeUndefined();
                         });
                     });
                 });
 
                 describe('HLS Video Errors', function() {
                     beforeEach(function() {
-                        spyOn(HLS, 'isSupported').and.returnValue(false);
+                        spyOn(Hls, 'isSupported').and.returnValue(false);
                         state = jasmine.initializeHLSPlayer({sources: ['/base/fixtures/hls/hls.m3u8']});
                     });
 
-                    xit('shows error message if hls is not supported', function() {
-                        // Skipped: error message visibility is async/env-dependent in headless Firefox
+                    it('shows error message if hls is not supported', function() {
                         expect($('.video-hls-error')).not.toHaveClass('is-hidden');
                         expect($('.video-hls-error').text().trim()).toEqual(
                             'Your browser does not support this video format. Try using a different browser.'
