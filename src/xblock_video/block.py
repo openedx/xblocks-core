@@ -333,11 +333,16 @@ class VideoBlock(
                     val_profiles.append("hls")
 
                 # strip edx_video_id to prevent ValVideoNotFoundError error if unwanted spaces are there. TNL-5769
-                val_video_urls = edxval_api.get_urls_for_profiles(self.edx_video_id.strip(), val_profiles)
+                video_data = edxval_api.get_video_info(self.edx_video_id.strip())
+                video_duration = video_data.get("duration")
+                video_status = video_data.get("status")
 
-                # VAL will always give us the keys for the profiles we asked for, but
-                # if it doesn't have an encoded video entry for that Video + Profile, the
-                # value will map to `None`
+                # Get the URLs from video_data too, because edxval_api.get_urls_for_profiles() would look up the
+                # same video again. If VAL doesn't have an encoded video for a profile, its URL is `None`.
+                val_video_urls = dict.fromkeys(val_profiles)
+                for encoded_video in video_data["encoded_videos"]:
+                    if encoded_video["profile"] in val_video_urls:
+                        val_video_urls[encoded_video["profile"]] = encoded_video["url"]
 
                 # add the non-youtube urls to the list of alternative sources
                 # use the last non-None non-youtube non-hls url as the link to download the video
@@ -357,11 +362,6 @@ class VideoBlock(
                 # set the youtube url
                 if val_video_urls["youtube"]:
                     youtube_streams = "1.00:{}".format(val_video_urls["youtube"])
-
-                # get video duration
-                video_data = edxval_api.get_video_info(self.edx_video_id.strip())
-                video_duration = video_data.get("duration")
-                video_status = video_data.get("status")
 
             except (edxval_api.ValInternalError, edxval_api.ValVideoNotFoundError):
                 # VAL raises this exception if it can't find data for the edx video ID. This can happen if the

@@ -13,6 +13,7 @@ the course, section, subsection, unit, etc.
 """
 
 import datetime
+import json
 import shutil
 import unittest
 from tempfile import mkdtemp
@@ -20,10 +21,12 @@ from unittest.mock import ANY, MagicMock, Mock, patch
 from uuid import uuid4
 
 import ddt
+import edxval.api as edxval_api
 import pytest
 from django.conf import settings
 from django.test import TestCase
 from django.test.utils import override_settings
+from django.urls import path
 from fs.osfs import OSFS
 from lxml import etree
 from opaque_keys.edx.keys import CourseKey
@@ -33,7 +36,7 @@ from xblock.core import XBlockAside
 from xblock.field_data import DictFieldData
 from xblock.fields import ScopeIds
 
-from ..block import EXPORT_IMPORT_STATIC_DIR, VideoBlock, create_youtube_string
+from ..block import ATTR_KEY_REQUEST_COUNTRY_CODE, EXPORT_IMPORT_STATIC_DIR, VideoBlock, create_youtube_string
 from .test_utils import VALIDATION_MESSAGE_WARNING, AsideTestType, DummyRuntime
 
 SRT_FILEDATA = """
@@ -1093,6 +1096,95 @@ class VideoBlockStudentViewDataTestCase(unittest.TestCase):
         student_view_data = block.student_view_data()
         expected_video_data = {"hls": {"url": "http://www.meowmix.com", "file_size": 25556}}
         self.assertDictEqual(student_view_data.get("encoded_videos"), expected_video_data)
+
+
+class _ValUrlConf:
+    """
+    The URL that VAL's video serializer needs.
+    """
+
+    urlpatterns = [path("videos/<str:edx_video_id>", lambda request: None, name="video-detail")]
+
+
+@override_settings(ROOT_URLCONF=_ValUrlConf)
+class VideoBlockValLookupTestCase(TestCase):
+    """
+    Make sure that the student view gets a video's data from VAL with a single lookup.
+    """
+
+    def _get_template_context(self, edx_video_id):
+        """
+        Render the student view of a video, and return the context that its template got, with the metadata decoded.
+        """
+        block = instantiate_block(
+            edx_video_id=edx_video_id, download_video=True, html5_sources=["https://example.com/fallback.mp4"]
+        )
+        user = Mock(opt_attrs={ATTR_KEY_REQUEST_COUNTRY_CODE: None})
+        block.runtime._services["user"] = Mock(get_current_user=Mock(return_value=user))
+        block.runtime._services["video_config"] = Mock(
+            available_translations=Mock(return_value=[]),
+            get_public_sharing_context=Mock(return_value={}),
+            is_hls_playback_enabled=Mock(return_value=True),
+            is_youtube_blocked_for_course=Mock(return_value=False),
+            is_youtube_deprecated=Mock(return_value=False),
+        )
+        with (
+            override_settings(
+                AI_TRANSLATIONS_API_URL="",
+                COMPLETION_VIDEO_COMPLETE_PERCENTAGE=0.95,
+                YOUTUBE={"API": "", "TEST_TIMEOUT": 1},
+            ),
+            patch("xblock_video.block.loader.render_django_template", return_value="") as mock_render,
+        ):
+            block.get_html()
+        context = mock_render.call_args.args[1]
+        return {**context, "metadata": json.loads(context["metadata"])}
+
+    def test_uses_val_data(self):
+        """
+        The URLs, the duration and the status all come from one lookup.
+        """
+        urls = {
+            "youtube": "abcdefghijk",
+            "desktop_mp4": "https://example.com/val.mp4",
+            "hls": "https://example.com/val.m3u8",
+            "mobile_low": "https://example.com/unused.mp4",
+        }
+        edxval_api.create_video(
+            {
+                "edx_video_id": "val-video",
+                "status": "file_complete",
+                "client_video_id": "A video",
+                "duration": 111.0,
+                "encoded_videos": [
+                    {"url": url, "file_size": 1, "bitrate": 1, "profile": profile} for profile, url in urls.items()
+                ],
+            }
+        )
+
+        with patch("edxval.api._get_video", wraps=edxval_api._get_video) as mock_get_video:
+            # Spaces around the ID are ignored.
+            context = self._get_template_context(" val-video ")
+
+        mock_get_video.assert_called_once_with("val-video")
+        assert context["metadata"]["duration"] == 111.0
+        assert context["metadata"]["streams"] == "1.00:abcdefghijk"
+        assert context["metadata"]["sources"] == [
+            "https://example.com/fallback.mp4",
+            "https://example.com/val.mp4",
+            "https://example.com/val.m3u8",
+        ]
+        assert context["download_video_link"] == "https://example.com/val.mp4"
+
+    def test_video_not_in_val(self):
+        """
+        Without data from VAL, the student view uses what's in the block.
+        """
+        context = self._get_template_context("missing-video")
+
+        assert context["metadata"]["duration"] is None
+        assert context["metadata"]["sources"] == ["https://example.com/fallback.mp4"]
+        assert context["download_video_link"] == "https://example.com/fallback.mp4"
 
 
 @ddt.ddt
