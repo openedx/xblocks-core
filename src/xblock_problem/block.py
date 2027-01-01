@@ -18,6 +18,8 @@ import traceback
 from zoneinfo import ZoneInfo
 
 import nh3
+from crum import get_current_request
+from django.template.context_processors import csrf
 from django.template.loader import render_to_string
 from django.utils.encoding import smart_str
 from django.utils.functional import cached_property
@@ -1368,6 +1370,11 @@ class ProblemBlock(ScorableXBlockMixin, LegacyXmlMixin, XBlock):
             "save_message": save_message,
             "submit_disabled_cta": submit_disabled_ctas[0] if submit_disabled_ctas else None,
         }
+
+        # The form of the "Shift due dates" button needs the CSRF token of the current request.
+        request = get_current_request()
+        if request:
+            context.update(csrf(request))
 
         html = render_to_string("problem.html", context)
 

@@ -17,7 +17,10 @@ import ddt
 import pytest
 import webob
 from codejail.safe_exec import SafeExecException
-from django.test import override_settings
+from crum import set_current_request
+from django.conf import settings
+from django.middleware.csrf import CsrfViewMiddleware
+from django.test import RequestFactory, override_settings
 from django.utils.encoding import smart_str
 from lxml import etree
 from opaque_keys.edx.locator import BlockUsageLocator, CourseLocator
@@ -2368,6 +2371,42 @@ class ProblemBlockTest(unittest.TestCase):
 
         onclick = etree.HTML(html).xpath("//button[contains(@class, 'submit-cta-link-button')]/@onclick")
         assert onclick == [f"emit_event({event_data!r})"]
+
+    def test_submit_disabled_cta_form(self):
+        """
+        The "Shift due dates" form posts its values with the CSRF token of the learner's request.
+        """
+        block = CapaFactory.create()
+        block.should_enable_submit_button = Mock(return_value=False)
+        cta_service = Mock()
+        cta_service.get_ctas.return_value = [
+            {
+                "link": "/reset",
+                "link_name": "Shift due dates",
+                "description": "Missed deadlines",
+                "form_values": {"course_id": "course-v1:edX+DemoX+Demo"},
+            }
+        ]
+        real_service = block.runtime.service
+
+        def service(blk, name):
+            return cta_service if name == "call_to_action" else real_service(blk, name)
+
+        request = RequestFactory().get("/")
+        request.META["CSRF_COOKIE"] = "a" * 32
+        set_current_request(request)
+        self.addCleanup(set_current_request, None)
+        with patch.object(block.runtime, "service", side_effect=service):
+            html = block.get_problem_html(encapsulate=False)
+
+        [form] = etree.HTML(html).xpath("//form[@action='/reset']")
+        values = {field.get("name"): field.get("value") for field in form.xpath(".//input")}
+        token = values.pop("csrfmiddlewaretoken")
+        assert values == {"course_id": "course-v1:edX+DemoX+Demo"}
+        request.method = "POST"
+        request.COOKIES[settings.CSRF_COOKIE_NAME] = "a" * 32
+        request.META["HTTP_X_CSRFTOKEN"] = token
+        assert CsrfViewMiddleware(Mock()).process_view(request, Mock(csrf_exempt=False), (), {}) is None
 
     @patch("xblock_problem.block.render_to_string")
     def test_get_problem_html(self, render_template):

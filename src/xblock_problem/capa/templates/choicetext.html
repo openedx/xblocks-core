@@ -10,7 +10,7 @@
         <div class="choicetextgroup capa_inputtype" id="inputtype_{{ id }}">
             <div class="script_placeholder"
                  data-src="{% static 'js/capa/choicetextinput.js' %}" />
-            <fieldset aria-label="{{ response_data.label|striptags }}">
+            <fieldset aria-label="{{ label_text }}">
                 {% for choice_id, choice_description in choices %}
                     <section id="forinput{{ choice_id }}"
                              {% if input_type == 'radio' and choice_id in value %} {% if status.classname %}class="choicetextgroup_{{ status.classname }}"{% endif %}

@@ -314,3 +314,44 @@ class CapaHtmlRenderTest(unittest.TestCase):
         test_fp.close()
 
         self.addCleanup(lambda: os.remove(test_fp.name))
+
+
+@ddt.ddt
+class PlainTextLabelTest(unittest.TestCase):
+    """
+    Inputs that name themselves with ``aria-label`` use the text of the problem's label.
+    """
+
+    INPUTS = {
+        "chemicalequationinput": """
+            <customresponse>
+                <label>{label}</label>
+                <chemicalequationinput/>
+            </customresponse>""",
+        "schematic": """
+            <schematicresponse>
+                <label>{label}</label>
+                <schematic height="1" width="1"/>
+                <answer type="loncapa/python">correct = ["correct"]</answer>
+            </schematicresponse>""",
+        "radiotextgroup": """
+            <choicetextresponse>
+                <label>{label}</label>
+                <radiotextgroup><choice correct="true">Yes</choice></radiotextgroup>
+            </choicetextresponse>""",
+    }
+
+    @ddt.data(*INPUTS)
+    def test_aria_label(self, input_type):
+        """Formatting is dropped, special characters are read as written, and quotes stay in the attribute."""
+        labels = {
+            "<b>Salt</b> &amp; water": "Salt & water",
+            "x &lt; 5 <i>and</i> y &gt; 3": "x < 5 and y > 3",
+            'The <b>"big"</b> one" onfocus="alert(1)': 'The "big" one" onfocus="alert(1)',
+        }
+        for label, expected in labels.items():
+            with self.subTest(label=label):
+                xml = f"<problem>{self.INPUTS[input_type].format(label=label)}</problem>"
+                html = etree.HTML(new_loncapa_problem(xml, use_capa_render_template=True).get_html())
+                assert expected in html.xpath("//@aria-label")
+                assert not html.xpath("//@onfocus")

@@ -3,10 +3,11 @@
 import unittest
 from xml.sax import saxutils
 
+import ddt
 from lxml import etree
 
 from xblock_problem.capa import customrender
-from xblock_problem.capa.tests.helpers import mock_capa_system
+from xblock_problem.capa.tests.helpers import mock_capa_system, new_loncapa_problem
 
 # just a handy shortcut
 lookup_tag = customrender.registry.get_class_for_tag
@@ -85,3 +86,27 @@ class MathRenderTest(unittest.TestCase):
         self.check_parse(r"$\displaystyle 2+2$", "[mathjax] 2+2[/mathjax]")
 
     # NOTE: not testing get_html yet because I don't understand why it's doing what it's doing.
+
+
+@ddt.ddt
+class ClarificationRenderTest(unittest.TestCase):
+    """
+    Make sure clarifications render properly.
+    """
+
+    @ddt.data(
+        ("Return on <strong>Assets</strong>", "(Return on Assets)", ["strong"]),
+        ("R&amp;D", "(R&D)", []),
+        ("x &lt; 5 or <em>y</em> &gt; 3", "(x < 5 or y > 3)", ["em"]),
+        ("&lt;img src=x&gt;", "(<img src=x>)", []),
+    )
+    @ddt.unpack
+    def test_screen_reader_text(self, clarification, text, tags):
+        """Screen readers get the text as written, with its formatting as markup and not as visible tags."""
+        xml = f"<problem><p>ROA <clarification>{clarification}</clarification></p></problem>"
+        problem = new_loncapa_problem(xml, use_capa_render_template=True)
+
+        [element] = etree.HTML(problem.get_html()).xpath("//span[@class='clarification']/span[@class='sr']")
+
+        assert "".join(element.itertext()) == text
+        assert [child.tag for child in element.iterdescendants()] == tags

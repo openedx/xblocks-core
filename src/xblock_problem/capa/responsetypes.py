@@ -3836,8 +3836,8 @@ class ChoiceTextResponse(LoncapaResponse):
                 # Use the traceback-preserving version of re-raising with a
                 # different type
                 __, __, trace = sys.exc_info()
-                msg = _(  # pylint: disable=translation-of-non-string
-                    f"Could not interpret '{html.escape(answer_value)}' as a number."
+                msg = _("Could not interpret '{student_answer}' as a number.").format(
+                    student_answer=html.escape(answer_value)
                 )
                 msg += f" ({trace})"
                 raise StudentInputError(msg) from exc

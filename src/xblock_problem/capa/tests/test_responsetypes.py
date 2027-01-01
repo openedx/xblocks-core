@@ -2734,6 +2734,19 @@ class ChoiceTextResponseTest(ResponseTest):
                 two_choice_two_input, self._make_answer_dict([(True, ["1"]), (True, ["Platypus"])]), "correct"
             )
 
+    def test_interpret_error_is_translated(self):
+        """
+        The error for an answer that isn't a number is translated, with the answer in place and escaped.
+        """
+        problem = self._make_problem([("true", {"answer": "123", "tolerance": "1"})], "checkboxtextgroup")
+        translations = {"Could not interpret '{student_answer}' as a number.": "'{student_answer}' no es un número."}
+
+        with mock.patch.object(
+            problem.capa_system.i18n, "gettext", side_effect=lambda text: translations.get(text, text)
+        ):
+            with self.assertRaisesRegex(StudentInputError, "'&lt;b&gt;five' no es un número."):
+                problem.grade_answers({"1_2_1": self._make_answer_dict([(True, ["<b>five"])])})
+
     def test_staff_answer_error(self):
         """Test that invalid staff answers raise a StudentInputError."""
         broken_problem = self._make_problem(

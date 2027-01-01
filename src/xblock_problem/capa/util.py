@@ -6,6 +6,7 @@ import logging
 import re
 from cmath import isinf, isnan
 from decimal import Decimal
+from html import unescape
 
 import nh3
 from calc import evaluator
@@ -199,6 +200,17 @@ def remove_markup(html):
     'Rock &amp; Roll'
     """
     return HTML(nh3.clean(html, tags=set()))
+
+
+def html_to_text(html):
+    """
+    Return html as plain text, for a template to escape. Not safe to use as HTML.
+
+    >>> html_to_text("<b>Rock &amp; Roll</b>")
+    'Rock & Roll'
+    """
+    # str() matters: unescaping an HTML object would mark the unescaped text as safe.
+    return unescape(str(remove_markup(html)))
 
 
 def get_course_id_from_capa_block(capa_block):
