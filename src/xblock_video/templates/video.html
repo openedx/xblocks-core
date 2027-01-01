@@ -47,7 +47,7 @@
     <div class="focus_grabber last"></div>
 
     <div class="wrapper-video-bottom-section">
-        {% if download_video_link or track or handout or public_sharing_enabled and not hide_downloads %}
+        {% if not hide_downloads %}{% if download_video_link or track or handout or public_sharing_enabled %}
             <h3 class="hd hd-4 downloads-heading sr"
                 id="video-download-transcripts_{{ id|escape }}">{% trans 'Downloads and transcripts' as tmsg %}{{tmsg|force_escape}}</h3>
             <div class="wrapper-downloads" role="region" aria-labelledby="video-download-transcripts_{{ id|escape }}">
@@ -148,7 +148,7 @@
                     </div>
                 {% endif %}
             </div>
-        {% endif %}
+        {% endif %}{% endif %}
         {% if transcript_feedback_enabled and video_id %}
             <div class="wrapper-transcript-feedback" data-video-id="{{ video_id|escape }}" data-user-id="{{ user_id|escape }}">
                 <h4 class="hd hd-5">{% trans 'How is the transcript quality?' as tmsg %}{{tmsg|force_escape}}</h4>

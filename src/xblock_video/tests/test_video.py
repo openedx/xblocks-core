@@ -34,6 +34,7 @@ from xblock.field_data import DictFieldData
 from xblock.fields import ScopeIds
 
 from ..block import EXPORT_IMPORT_STATIC_DIR, VideoBlock, create_youtube_string
+from ..constants import ATTR_KEY_REQUEST_COUNTRY_CODE
 from .test_utils import VALIDATION_MESSAGE_WARNING, AsideTestType, DummyRuntime
 
 SRT_FILEDATA = """
@@ -1330,3 +1331,24 @@ class VideoBlockI18nJsCatalogTest(unittest.TestCase):
     def test_public_view_loads_catalog_before_block_js(self):
         js = self._view_js_with_catalog(instantiate_block(), "public_view", {"public_video_embed": True})
         assert js == ["/static/catalog.js", "/public/js/video-xblock.js"]
+
+
+@ddt.ddt
+class VideoDownloadLinksTest(TestCase):
+    """Learners in the course get the download links, visitors of the public pages don't."""
+
+    @ddt.data(("student_view", True), ("public_view", False))
+    @ddt.unpack
+    @override_settings(
+        AI_TRANSLATIONS_API_URL="",
+        COMPLETION_VIDEO_COMPLETE_PERCENTAGE=0.95,
+        YOUTUBE={"API": "", "TEST_TIMEOUT": 1500},
+    )
+    def test_download_links(self, view_name, is_shown):
+        handout = "https://example.com/notes.pdf"
+        block = instantiate_block(handout=handout)
+        user = Mock(opt_attrs={ATTR_KEY_REQUEST_COUNTRY_CODE: None})
+        block.runtime._services["user"] = Mock(get_current_user=Mock(return_value=user))
+        block.runtime._services["video_config"] = None
+
+        assert (handout in getattr(block, view_name)({}).content) == is_shown
